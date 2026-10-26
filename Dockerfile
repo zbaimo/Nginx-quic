@@ -2,8 +2,8 @@
 FROM alpine:3.19 AS builder
 
 # Define versions
-ARG NGINX_VERSION=1.31.7
-ARG OPENSSL_VERSION=4.0.3
+ARG NGINX_VERSION=1.31.8
+ARG OPENSSL_VERSION=4.1.0
 
 # Install build dependencies
 RUN apk add --no-cache \
