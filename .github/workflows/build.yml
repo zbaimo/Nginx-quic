@@ -54,7 +54,7 @@ jobs:
         id: current-versions
         run: |
           NGINX_CURRENT=$(grep 'ARG NGINX_VERSION=' Dockerfile | cut -d'=' -f2)
-          OPENSSL_CURRENT=$(grep 'ARG OPENSSL_VERSION=' Dockerfile | cut -d'=' -f2)
+          OPENSSL_CURRENT=$(grep 'ARG OPENSSL_VERSION=4.1.0' Dockerfile | cut -d'=' -f2)
           echo "nginx_current=$NGINX_CURRENT" >> $GITHUB_OUTPUT
           echo "openssl_current=$OPENSSL_CURRENT" >> $GITHUB_OUTPUT
           echo "Current Nginx: $NGINX_CURRENT"
@@ -106,7 +106,7 @@ jobs:
 
           # Update Dockerfile
           sed -i "s/NGINX_VERSION=$NGINX_CURRENT/NGINX_VERSION=$NGINX_LATEST/g" Dockerfile
-          sed -i "s/OPENSSL_VERSION=$OPENSSL_CURRENT/OPENSSL_VERSION=$OPENSSL_LATEST/g" Dockerfile
+          sed -i "s/OPENSSL_VERSION=4.1.0$OPENSSL_CURRENT/OPENSSL_VERSION=4.1.0$OPENSSL_LATEST/g" Dockerfile
 
           # Update docker-compose.yml
           sed -i "s/NGINX_VERSION: $NGINX_CURRENT/NGINX_VERSION: $NGINX_LATEST/g" docker-compose.yml
@@ -114,7 +114,7 @@ jobs:
 
           # Update build.yml
           sed -i "s/NGINX_VERSION=$NGINX_CURRENT/NGINX_VERSION=$NGINX_LATEST/g" .github/workflows/build.yml
-          sed -i "s/OPENSSL_VERSION=$OPENSSL_CURRENT/OPENSSL_VERSION=$OPENSSL_LATEST/g" .github/workflows/build.yml
+          sed -i "s/OPENSSL_VERSION=4.1.0$OPENSSL_CURRENT/OPENSSL_VERSION=4.1.0$OPENSSL_LATEST/g" .github/workflows/build.yml
 
           echo "Updated all version references"
 
@@ -197,7 +197,7 @@ jobs:
           cache-to: type=gha,mode=max
           build-args: |
             NGINX_VERSION=${{ needs.check-and-update.outputs.nginx_version || '1.30.0' }}
-            OPENSSL_VERSION=${{ needs.check-and-update.outputs.openssl_version || '4.0.0' }}
+            OPENSSL_VERSION=4.1.0${{ needs.check-and-update.outputs.openssl_version || '4.0.0' }}
 
       - name: Generate artifact attestation
         if: github.event_name != 'pull_request'

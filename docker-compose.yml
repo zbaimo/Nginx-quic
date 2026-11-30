@@ -10,7 +10,7 @@ services:
       dockerfile: Dockerfile
       args:
         NGINX_VERSION: 1.31.10
-        OPENSSL_VERSION: 
+        OPENSSL_VERSION: 4.1.0
     container_name: nginx-quic
     restart: unless-stopped
     ports:
