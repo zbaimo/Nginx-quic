@@ -2,7 +2,7 @@
 FROM alpine:3.19 AS builder
 
 # Define versions
-ARG NGINX_VERSION=1.31.10
+ARG NGINX_VERSION=1.31.11
 ARG OPENSSL_VERSION=4.1.0
 
 # Install build dependencies
