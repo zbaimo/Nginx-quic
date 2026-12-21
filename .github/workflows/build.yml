@@ -46,7 +46,7 @@ jobs:
       has_update: ${{ steps.check-update.outputs.has_update }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           token: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
 
@@ -54,7 +54,7 @@ jobs:
         id: current-versions
         run: |
           NGINX_CURRENT=$(grep 'ARG NGINX_VERSION=' Dockerfile | cut -d'=' -f2)
-          OPENSSL_CURRENT=$(grep 'ARG OPENSSL_VERSION=4.1.0' Dockerfile | cut -d'=' -f2)
+          OPENSSL_CURRENT=$(grep '^ARG OPENSSL_VERSION=' Dockerfile | cut -d'=' -f2)
           echo "nginx_current=$NGINX_CURRENT" >> $GITHUB_OUTPUT
           echo "openssl_current=$OPENSSL_CURRENT" >> $GITHUB_OUTPUT
           echo "Current Nginx: $NGINX_CURRENT"
@@ -106,15 +106,11 @@ jobs:
 
           # Update Dockerfile
           sed -i "s/NGINX_VERSION=$NGINX_CURRENT/NGINX_VERSION=$NGINX_LATEST/g" Dockerfile
-          sed -i "s/OPENSSL_VERSION=4.1.0$OPENSSL_CURRENT/OPENSSL_VERSION=4.1.0$OPENSSL_LATEST/g" Dockerfile
+          sed -i "s/OPENSSL_VERSION=$OPENSSL_CURRENT/OPENSSL_VERSION=$OPENSSL_LATEST/g" Dockerfile
 
           # Update docker-compose.yml
           sed -i "s/NGINX_VERSION: $NGINX_CURRENT/NGINX_VERSION: $NGINX_LATEST/g" docker-compose.yml
           sed -i "s/OPENSSL_VERSION: $OPENSSL_CURRENT/OPENSSL_VERSION: $OPENSSL_LATEST/g" docker-compose.yml
-
-          # Update build.yml
-          sed -i "s/NGINX_VERSION=$NGINX_CURRENT/NGINX_VERSION=$NGINX_LATEST/g" .github/workflows/build.yml
-          sed -i "s/OPENSSL_VERSION=4.1.0$OPENSSL_CURRENT/OPENSSL_VERSION=4.1.0$OPENSSL_LATEST/g" .github/workflows/build.yml
 
           echo "Updated all version references"
 
@@ -123,7 +119,8 @@ jobs:
         run: |
           git config --global user.name 'github-actions[bot]'
           git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          git add Dockerfile docker-compose.yml .github/workflows/build.yml
+          git add Dockerfile docker-compose.yml
+          git diff --cached --quiet && echo "没有改动" && exit 0
           git commit -m "chore: auto-update Nginx to ${{ steps.get-versions.outputs.nginx_version }} and OpenSSL to ${{ steps.get-versions.outputs.openssl_version }}"
           git push
         env:
@@ -141,7 +138,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -196,8 +193,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            NGINX_VERSION=${{ needs.check-and-update.outputs.nginx_version || '1.30.0' }}
-            OPENSSL_VERSION=4.1.0${{ needs.check-and-update.outputs.openssl_version || '4.0.0' }}
+            NGINX_VERSION=${{ needs.check-and-update.outputs.nginx_version || '1.31.11' }}
+            OPENSSL_VERSION=${{ needs.check-and-update.outputs.openssl_version || '4.1.1' }}
 
       - name: Generate artifact attestation
         if: github.event_name != 'pull_request'
