@@ -2,28 +2,23 @@ name: Auto Update and Build Nginx with QUIC
 
 on:
   push:
-    branches:
-      - main
-      - develop
-    tags:
-      - 'v*'
+    branches: [main, develop]
+    tags: ['v*']
     paths:
+      - 'versions.env'
       - 'Dockerfile'
       - 'nginx.conf'
       - 'default.conf'
       - '.github/workflows/build.yml'
   pull_request:
-    branches:
-      - main
+    branches: [main]
     paths:
+      - 'versions.env'
       - 'Dockerfile'
       - 'nginx.conf'
       - 'default.conf'
       - '.github/workflows/build.yml'
   workflow_dispatch:
-  schedule:
-    # Check for updates every Monday at 00:00 UTC
-    - cron: '0 0 * * 1'
 
 # 防止同一时间多次运行
 concurrency:
@@ -36,100 +31,8 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  check-and-update:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      nginx_version: ${{ steps.get-versions.outputs.nginx_version }}
-      openssl_version: ${{ steps.get-versions.outputs.openssl_version }}
-      has_update: ${{ steps.check-update.outputs.has_update }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          token: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
-
-      - name: Get current versions from Dockerfile
-        id: current-versions
-        run: |
-          NGINX_CURRENT=$(grep 'ARG NGINX_VERSION=' Dockerfile | cut -d'=' -f2)
-          OPENSSL_CURRENT=$(grep '^ARG OPENSSL_VERSION=' Dockerfile | cut -d'=' -f2)
-          echo "nginx_current=$NGINX_CURRENT" >> $GITHUB_OUTPUT
-          echo "openssl_current=$OPENSSL_CURRENT" >> $GITHUB_OUTPUT
-          echo "Current Nginx: $NGINX_CURRENT"
-          echo "Current OpenSSL: $OPENSSL_CURRENT"
-
-      - name: Get latest stable versions
-        id: get-versions
-        run: |
-          # Get latest Nginx stable version
-          NGINX_LATEST=$(curl -s https://nginx.org/en/download.html | grep -oP 'nginx-\K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
-          echo "nginx_version=$NGINX_LATEST" >> $GITHUB_OUTPUT
-          echo "Latest Nginx: $NGINX_LATEST"
-
-          # Get latest OpenSSL version
-          OPENSSL_LATEST=$(curl -s https://api.github.com/repos/openssl/openssl/releases/latest | grep -oP '"tag_name":\s*"openssl-\K[^"]+' | sed 's/_/./g')
-          if [ -z "$OPENSSL_LATEST" ]; then
-            # Fallback: parse from downloads page
-            OPENSSL_LATEST=$(curl -s https://www.openssl.org/source/ | grep -oP 'openssl-\K[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)
-          fi
-          echo "openssl_version=$OPENSSL_LATEST" >> $GITHUB_OUTPUT
-          echo "Latest OpenSSL: $OPENSSL_LATEST"
-
-      - name: Check if update needed
-        id: check-update
-        run: |
-          NGINX_CURRENT=${{ steps.current-versions.outputs.nginx_current }}
-          OPENSSL_CURRENT=${{ steps.current-versions.outputs.openssl_current }}
-          NGINX_LATEST=${{ steps.get-versions.outputs.nginx_version }}
-          OPENSSL_LATEST=${{ steps.get-versions.outputs.openssl_version }}
-
-          HAS_UPDATE="false"
-          if [ "$NGINX_CURRENT" != "$NGINX_LATEST" ] || [ "$OPENSSL_CURRENT" != "$OPENSSL_LATEST" ]; then
-            HAS_UPDATE="true"
-            echo "🆕 New versions available!"
-            echo "Nginx: $NGINX_CURRENT → $NGINX_LATEST"
-            echo "OpenSSL: $OPENSSL_CURRENT → $OPENSSL_LATEST"
-          else
-            echo "✅ Already up to date"
-          fi
-          echo "has_update=$HAS_UPDATE" >> $GITHUB_OUTPUT
-
-      - name: Update versions in files
-        if: steps.check-update.outputs.has_update == 'true'
-        run: |
-          NGINX_LATEST=${{ steps.get-versions.outputs.nginx_version }}
-          OPENSSL_LATEST=${{ steps.get-versions.outputs.openssl_version }}
-          NGINX_CURRENT=${{ steps.current-versions.outputs.nginx_current }}
-          OPENSSL_CURRENT=${{ steps.current-versions.outputs.openssl_current }}
-
-          # Update Dockerfile
-          sed -i "s/NGINX_VERSION=$NGINX_CURRENT/NGINX_VERSION=$NGINX_LATEST/g" Dockerfile
-          sed -i "s/OPENSSL_VERSION=$OPENSSL_CURRENT/OPENSSL_VERSION=$OPENSSL_LATEST/g" Dockerfile
-
-          # Update docker-compose.yml
-          sed -i "s/NGINX_VERSION: $NGINX_CURRENT/NGINX_VERSION: $NGINX_LATEST/g" docker-compose.yml
-          sed -i "s/OPENSSL_VERSION: $OPENSSL_CURRENT/OPENSSL_VERSION: $OPENSSL_LATEST/g" docker-compose.yml
-
-          echo "Updated all version references"
-
-      - name: Commit and push changes
-        if: steps.check-update.outputs.has_update == 'true'
-        run: |
-          git config --global user.name 'github-actions[bot]'
-          git config --global user.email 'github-actions[bot]@users.noreply.github.com'
-          git add Dockerfile docker-compose.yml
-          git diff --cached --quiet && echo "没有改动" && exit 0
-          git commit -m "chore: auto-update Nginx to ${{ steps.get-versions.outputs.nginx_version }} and OpenSSL to ${{ steps.get-versions.outputs.openssl_version }}"
-          git push
-        env:
-          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN || secrets.GITHUB_TOKEN }}
-
   build-and-push:
-    needs: check-and-update
     runs-on: ubuntu-latest
-    if: github.event_name != 'schedule' || needs.check-and-update.outputs.has_update == 'true'
     permissions:
       contents: read
       packages: write
@@ -139,6 +42,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+
+      - name: Read versions
+        id: versions
+        run: |
+          for key in NGINX_VERSION OPENSSL_VERSION; do
+            value=$(grep "^$key=" versions.env | cut -d'=' -f2 | tr -d ' \r')
+            if ! echo "$value" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::versions.env 中的 $key 缺失或格式错误"
+              exit 1
+            fi
+            echo "$key=$value" >> "$GITHUB_OUTPUT"
+            echo "$key=$value"
+          done
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -193,8 +109,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            NGINX_VERSION=${{ needs.check-and-update.outputs.nginx_version || '1.31.11' }}
-            OPENSSL_VERSION=${{ needs.check-and-update.outputs.openssl_version || '4.1.1' }}
+            NGINX_VERSION=${{ steps.versions.outputs.NGINX_VERSION }}
+            OPENSSL_VERSION=${{ steps.versions.outputs.OPENSSL_VERSION }}
 
       - name: Generate artifact attestation
         if: github.event_name != 'pull_request'
