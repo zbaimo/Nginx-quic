@@ -2,8 +2,8 @@
 FROM alpine:3.19 AS builder
 
 # Define versions
-ARG NGINX_VERSION=1.31.11
-ARG OPENSSL_VERSION=4.1.1
+ARG NGINX_VERSION
+ARG OPENSSL_VERSION
 
 # Install build dependencies
 RUN apk add --no-cache \
@@ -112,4 +112,3 @@ STOPSIGNAL SIGQUIT
 
 # Run nginx
 CMD ["nginx", "-g", "daemon off;"]
-
