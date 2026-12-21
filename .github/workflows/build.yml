@@ -19,6 +19,9 @@ on:
       - 'default.conf'
       - '.github/workflows/build.yml'
   workflow_dispatch:
+  schedule:
+    # 每天触发一次；是否检查由 versions.env 决定
+    - cron: '0 0 * * *'
 
 # 防止同一时间多次运行
 concurrency:
@@ -31,7 +34,70 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      build: ${{ steps.v.outputs.build }}
+      nginx: ${{ steps.v.outputs.nginx }}
+      openssl: ${{ steps.v.outputs.openssl }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Read versions and check updates
+        id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          get() { grep "^$1=" versions.env | cut -d'=' -f2 | tr -d ' \r'; }
+          valid() { echo "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; }
+
+          NGINX=$(get NGINX_VERSION)
+          OPENSSL=$(get OPENSSL_VERSION)
+          AUTO=$(get AUTO_UPDATE)
+          DAYS=$(get CHECK_INTERVAL_DAYS)
+          valid "$NGINX" && valid "$OPENSSL" || { echo "::error::版本号缺失或格式错误"; exit 1; }
+          echo "$DAYS" | grep -qE '^[1-9][0-9]*$' || { echo "::error::CHECK_INTERVAL_DAYS 必须是正整数"; exit 1; }
+
+          BUILD=true
+          CHECK=false
+          if [ "$EVENT" = "schedule" ]; then
+            BUILD=false
+            if [ "$AUTO" = "on" ] && [ $(( $(date -u +%s) / 86400 % DAYS )) -eq 0 ]; then
+              CHECK=true
+            fi
+          elif [ "$EVENT" = "workflow_dispatch" ] && [ "$AUTO" = "on" ]; then
+            CHECK=true
+          fi
+
+          if [ "$CHECK" = "true" ]; then
+            NEW_NGINX=$(curl -fsSL https://nginx.org/en/download.html | grep -oP 'nginx-\K[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+            NEW_OPENSSL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/openssl/openssl/releases/latest | grep -oP '"tag_name":\s*"openssl-\K[^"]+')
+            valid "$NEW_NGINX" && valid "$NEW_OPENSSL" || { echo "::error::获取最新版本失败"; exit 1; }
+
+            if [ "$NEW_NGINX" != "$NGINX" ] || [ "$NEW_OPENSSL" != "$OPENSSL" ]; then
+              NGINX=$NEW_NGINX
+              OPENSSL=$NEW_OPENSSL
+              sed -i "s/^NGINX_VERSION=.*/NGINX_VERSION=$NGINX/; s/^OPENSSL_VERSION=.*/OPENSSL_VERSION=$OPENSSL/" versions.env
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git commit -m "chore: update Nginx $NGINX, OpenSSL $OPENSSL" versions.env
+              git push
+              BUILD=true
+            fi
+          fi
+
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "nginx=$NGINX" >> "$GITHUB_OUTPUT"
+          echo "openssl=$OPENSSL" >> "$GITHUB_OUTPUT"
+          echo "Nginx $NGINX / OpenSSL $OPENSSL / build=$BUILD"
+
   build-and-push:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,19 +108,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
-
-      - name: Read versions
-        id: versions
-        run: |
-          for key in NGINX_VERSION OPENSSL_VERSION; do
-            value=$(grep "^$key=" versions.env | cut -d'=' -f2 | tr -d ' \r')
-            if ! echo "$value" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-              echo "::error::versions.env 中的 $key 缺失或格式错误"
-              exit 1
-            fi
-            echo "$key=$value" >> "$GITHUB_OUTPUT"
-            echo "$key=$value"
-          done
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -109,8 +162,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            NGINX_VERSION=${{ steps.versions.outputs.NGINX_VERSION }}
-            OPENSSL_VERSION=${{ steps.versions.outputs.OPENSSL_VERSION }}
+            NGINX_VERSION=${{ needs.check.outputs.nginx }}
+            OPENSSL_VERSION=${{ needs.check.outputs.openssl }}
 
       - name: Generate artifact attestation
         if: github.event_name != 'pull_request'
